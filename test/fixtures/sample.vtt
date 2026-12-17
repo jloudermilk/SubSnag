@@ -1,0 +1,21 @@
+WEBVTT
+Kind: captions
+Language: en
+
+STYLE
+::cue { color: white }
+
+NOTE this is a comment
+
+1
+00:00:01.000 --> 00:00:03.500 align:middle line:90%
+<c.white>Hello</c> &amp; <i>welcome</i>
+
+00:01:02.250 --> 00:01:04.000
+<v Narrator>Second line
+third line</v>
+
+00:02:00.000 --> 00:02:01.000
+
+1:00:00.000 --> 1:00:02.000
+One hour in

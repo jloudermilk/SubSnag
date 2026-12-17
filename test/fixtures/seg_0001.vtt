@@ -1,0 +1,8 @@
+WEBVTT
+X-TIMESTAMP-MAP=MPEGTS:900000,LOCAL:00:00:00.000
+
+00:00:01.000 --> 00:00:02.000
+Segment one cue
+
+00:00:05.000 --> 00:00:07.000
+Overlapping cue

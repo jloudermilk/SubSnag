@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<tt xmlns="http://www.w3.org/ns/ttml" xmlns:tts="http://www.w3.org/ns/ttml#styling" xmlns:ttp="http://www.w3.org/ns/ttml#parameter" xml:lang="en" ttp:tickRate="10000000" ttp:timeBase="media">
+  <head>
+    <styling>
+      <style xml:id="s0" tts:fontStyle="normal"/>
+    </styling>
+    <layout><region xml:id="r0"/></layout>
+  </head>
+  <body>
+    <div>
+      <p begin="10000000t" end="25000000t" region="r0" style="s0" xml:id="subtitle1">First tick cue<br/>second line</p>
+      <p begin="600000000t" end="620000000t" region="r0" xml:id="subtitle2"><span tts:fontStyle="italic">Italic</span> text &amp; more</p>
+      <p begin="00:00:05.500" end="00:00:06.000">Clock time</p>
+      <p begin="1:00:00:12" end="1:00:01:00">Frames</p>
+    </div>
+  </body>
+</tt>

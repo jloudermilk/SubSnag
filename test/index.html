@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>SubSnag tests</title>
+  <style>
+    body { font: 13px/1.5 monospace; background: #111; color: #ddd; padding: 16px; }
+    .pass { color: #7f7; } .fail { color: #f77; }
+  </style>
+</head>
+<body>
+<h1>SubSnag tests</h1>
+<pre id="out"></pre>
+<!-- The hook must be installed before any request is made, like the content script at document_start. -->
+<script src="../src/inject.js"></script>
+<script src="../src/parsers.js"></script>
+<script>
+(async () => {
+  const out = document.getElementById('out');
+  const results = [];
+  function check(name, cond, detail) {
+    results.push({ name, ok: !!cond, detail });
+    const line = document.createElement('div');
+    line.className = cond ? 'pass' : 'fail';
+    line.textContent = (cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : '  -- ' + (detail || ''));
+    out.appendChild(line);
+  }
+
+  // Collect what the hook captures.
+  const captured = [];
+  window.addEventListener('message', (e) => {
+    if (e.data && e.data.__subsnag === 1 && e.data.kind === 'piece') captured.push(e.data);
+  });
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const F = 'fixtures/';
+
+  // --- fetch-based requests ---
+  await (await fetch(F + 'sample.vtt')).text();
+  await (await fetch(F + 'seg_0001.vtt')).text();
+  await (await fetch(F + 'seg_0002.vtt')).text();
+  await (await fetch(F + 'timedtext.json?fmt=json3&lang=fr')).json();
+  await (await fetch(F + 'text_0001.m4s')).arrayBuffer();
+  await (await fetch(F + 'video_0001.m4s')).arrayBuffer();
+  await (await fetch('index.html')).text(); // html: must be ignored
+  // Request object input
+  await (await fetch(new Request(F + 'sample.srt'))).text();
+
+  // --- XHR-based requests ---
+  function xhr(url, type) {
+    return new Promise((res, rej) => {
+      const x = new XMLHttpRequest();
+      x.open('GET', url);
+      if (type) x.responseType = type;
+      x.onload = () => res(x);
+      x.onerror = rej;
+      x.send();
+    });
+  }
+  await xhr(F + 'netflix.xml', 'arraybuffer');   // Netflix style: TTML as arraybuffer
+  await xhr(F + 'sample.ass', '');                // Crunchyroll style: text
+  await xhr(F + 'sample.vtt', 'blob');            // blob
+  await xhr(F + 'netflix.xml', 'document');       // document
+  await xhr(F + 'video_0001.m4s', 'arraybuffer'); // binary: ignored
+
+  // Prime Video style: playback-resources JSON listing the subtitle files.
+  await xhr(F + 'GetPlaybackResources.json?desiredResources=PlaybackUrls', '');
+  await (await fetch(F + 'GetPlaybackResources.json?desiredResources=PlaybackUrls&v=2')).json();
+
+  await sleep(1000);
+
+  const prime = captured.filter((c) => c.url.includes('prime=1'));
+  check('prime: catalog metadata re-requested and parsed', window.__subsnagInstalled.getPrimeTitle() === 'The Seven Knights of the Marronnier Kingdom - S01E01', window.__subsnagInstalled.getPrimeTitle());
+  check('prime: three listed files downloaded once', prime.length === 3, JSON.stringify(prime.map((c) => [c.url, c.format, c.lang])));
+  check('prime: languages from json', prime.some((c) => c.lang === 'en-US' && c.format === 'ttml') && prime.some((c) => c.lang === 'es-419' && c.format === 'vtt') && prime.some((c) => c.lang === 'fr-FR' && c.format === 'srt'), JSON.stringify(prime.map((c) => [c.lang, c.format])));
+  check('prime: manifest url not treated as subtitle', !captured.some((c) => c.url.includes('video_0001')));
+
+  const byFmt = (f) => captured.filter((c) => c.format === f);
+  check('fetch vtt captured', byFmt('vtt').some((c) => c.url.endsWith('sample.vtt') && !c.segmented));
+  check('segmented vtt flagged', byFmt('vtt').filter((c) => c.segmented).length === 2, JSON.stringify(byFmt('vtt').map(c => [c.url, c.segmented])));
+  check('json3 captured', byFmt('json3').length === 1);
+  check('mp4 ttml extracted', byFmt('ttml').some((c) => c.url.includes('text_0001') && c.segmented));
+  check('srt via Request captured', byFmt('srt').filter((c) => !c.url.includes('prime=1')).length === 1);
+  check('xhr arraybuffer ttml captured', byFmt('ttml').some((c) => c.url.includes('netflix.xml') && !c.segmented));
+  check('xhr document ttml captured', byFmt('ttml').filter((c) => c.url.includes('netflix.xml') && !c.url.includes('prime=1')).length === 2);
+  check('xhr text ass captured', byFmt('ass').length === 1);
+  check('xhr blob vtt captured', byFmt('vtt').filter((c) => c.url.endsWith('sample.vtt')).length === 2);
+  check('video segments ignored', !captured.some((c) => c.url.includes('video_0001')));
+  const fe = window.__subsnagInstalled.formatEpisode;
+  check('title: netflix series', fe('Stranger Things', ['S1:E3', 'Holly, Jolly']) === 'Stranger Things - S01E03', fe('Stranger Things', ['S1:E3', 'Holly, Jolly']));
+  check('title: netflix movie', fe('Glass Onion', []) === 'Glass Onion', fe('Glass Onion', []));
+  check('title: prime episode', fe('The Boys', ['Season 2, Ep. 7 Butcher, Baker, Candlestick Maker']) === 'The Boys - S02E07', fe('The Boys', ['Season 2, Ep. 7 Butcher, Baker, Candlestick Maker']));
+  check('title: disney episode', fe('Andor', ['S1:E1 Kassa']) === 'Andor - S01E01', fe('Andor', ['S1:E1 Kassa']));
+  check('title: episode only', fe('Show', ['Episode 4', 'Name']) === 'Show - E04', fe('Show', ['Episode 4', 'Name']));
+  check('title: netflix "Episode 1" dropped', fe('Squid Game', ['S1:E1', 'Episode 1']) === 'Squid Game - S01E01', fe('Squid Game', ['S1:E1', 'Episode 1']));
+  const diag = await new Promise((resolve) => {
+    const h = (e) => { if (e.data && e.data.__subsnag === 1 && e.data.kind === 'diag') { window.removeEventListener('message', h); resolve(e.data.diag); } };
+    window.addEventListener('message', h);
+    window.postMessage({ __subsnagReq: 'diag' }, '*');
+    setTimeout(() => resolve(null), 1000);
+  });
+  check('diagnostics answer', !!diag && diag.host === 'localhost' && Array.isArray(diag.events) && diag.events.some((ev) => ev.kind === 'playback-resources' && ev.title.includes('S01E01')), JSON.stringify(diag && diag.events && diag.events.filter((ev) => ev.kind !== 'captured')));
+  check('diagnostics redact query values', !!diag && !JSON.stringify(diag).includes('v=2') && JSON.stringify(diag).includes('desiredResources=PlaybackUrls'), diag && JSON.stringify(diag.events.map((ev) => ev.url)));
+  const pt = window.__subsnagInstalled.primeTitleFromResources;
+  check('prime: episode title from catalog metadata', pt({ catalogMetadata: { catalog: { type: 'EPISODE', title: 'Rain Will Fall', episodeNumber: 1 }, family: { tvAncestors: [{ catalog: { type: 'SEASON', seasonNumber: 1, title: 'Season 1' } }, { catalog: { type: 'SHOW', title: 'The Seven Knights of the Marronnier Kingdom' } }] } } }) === 'The Seven Knights of the Marronnier Kingdom - S01E01', pt({ catalogMetadata: { catalog: { type: 'EPISODE', title: 'x', episodeNumber: 1 } } }));
+  check('prime: movie title from catalog metadata', pt({ catalogMetadata: { catalog: { type: 'MOVIE', title: 'The Tomorrow War' } } }) === 'The Tomorrow War');
+  const split = window.SubParsers.buildCues('srt', ['1\n00:07:03,924 --> 00:07:06,510\nA\n\n2\n00:07:03,924 --> 00:07:06,510\nB\n\n3\n00:07:06,510 --> 00:07:06,593\nB\n\n4\n00:07:06,593 --> 00:07:07,219\nB\n\n5\n00:07:06,593 --> 00:07:07,219\nC\n\n6\n00:07:07,219 --> 00:07:09,513\nC\n\n7\n00:07:20,000 --> 00:07:21,000\nB\n']);
+  check('split cues merged', split.length === 4 && split[1].text === 'B' && Math.abs(split[1].end - 427.219) < 1e-6 && split[2].text === 'C' && Math.abs(split[2].end - 429.513) < 1e-6 && split[3].text === 'B', JSON.stringify(split));
+  const nt = window.__subsnagInstalled.normalizeTitle;
+  const titleCases = [
+    ['Watch The Bear Season 2 Episode 3 | Hulu', 'The Bear - S02E03'],
+    ['Severance - Season 1 Episode 2 - Apple TV+', 'Severance - S01E02'],
+    ['Yellowstone - Season 1, Episode 3 - No Good Horses | Paramount+', 'Yellowstone - S01E03'],
+    ['The Last of Us: Season 1, Episode 4 | Max', 'The Last of Us - S01E04'],
+    ['(2) Some Video Title - YouTube', 'Some Video Title'],
+    ['Watch Big Movie (2019) - Free Movies | Tubi', 'Big Movie (2019)'],
+    ["Frieren: Beyond Journey's End Episode 1, The Journey's End | Crunchyroll", "Frieren: Beyond Journey's End - E01"],
+    ['Netflix', ''],
+    ['Prime Video: The Boys', 'The Boys'],
+    ['Watch Poker Face Streaming Online | Peacock', 'Poker Face'],
+    ['Mad Max: Fury Road | Max', 'Mad Max: Fury Road'],
+    ['Show - S01E03 - Already Formatted', 'Show - S01E03'],
+    ['Se7en', 'Se7en'],
+    ['Watch Dark (S1 E3) Online | Netflix', 'Dark - S01E03'],
+    ['Stream The Boys Season 2 Free | Tubi', 'The Boys Season 2'],
+    ['Nobody Wants This | Netflix Official Site', 'Nobody Wants This'],
+    ['Squid Game: Season 1, Episode 1 - Episode 1 | Netflix', 'Squid Game - S01E01'],
+    ['Show S2:E4 Ep. 4', 'Show - S02E04'],
+    ['Show Episode 7 Episode 7', 'Show - E07'],
+    ['Show S1:E1 Chapter 1', 'Show - S01E01']
+  ];
+  for (const [input, want] of titleCases) check('normalize: ' + input, nt(input) === want, JSON.stringify(nt(input)) + ' wanted ' + JSON.stringify(want));
+  check('title: pieces carry title', captured.length && typeof captured[0].pageTitle === 'string' && captured[0].pageTitle.includes('SubSnag tests'), captured[0] && captured[0].pageTitle);
+  check('html ignored', !captured.some((c) => c.url.includes('index.html')));
+  check('page fetch still works', (await (await fetch(F + 'sample.srt')).text()).startsWith('1\n'));
+
+  // --- parsers ---
+  const P = window.SubParsers;
+  const vtt = P.buildCues('vtt', [captured.find((c) => c.format === 'vtt' && !c.segmented).text]);
+  check('vtt cue count', vtt.length === 3, JSON.stringify(vtt));
+  check('vtt tags cleaned', vtt[0].text === 'Hello & <i>welcome</i>', vtt[0].text);
+  check('vtt voice tag + newline', vtt[1].text === 'Second line\nthird line', JSON.stringify(vtt[1].text));
+  check('vtt hour time', Math.abs(vtt[2].start - 3600) < 1e-6, vtt[2].start);
+
+  const segs = captured.filter((c) => c.format === 'vtt' && c.segmented).map((c) => c.text);
+  const merged = P.buildCues('vtt', segs);
+  check('segments merged + deduped', merged.length === 3, JSON.stringify(merged));
+  check('segment offset applied', merged.length === 3 && Math.abs(merged[2].start - 7) < 1e-6 && merged[2].text === 'Segment two cue', JSON.stringify(merged));
+
+  const ttml = P.buildCues('ttml', [captured.find((c) => c.url.includes('netflix.xml')).text]);
+  check('ttml cue count', ttml.length === 4, JSON.stringify(ttml));
+  check('ttml tick time', ttml.length && Math.abs(ttml[0].start - 1) < 1e-6 && Math.abs(ttml[0].end - 2.5) < 1e-6, JSON.stringify(ttml[0]));
+  check('ttml br newline', ttml.length && ttml[0].text === 'First tick cue\nsecond line', JSON.stringify(ttml[0]));
+  check('ttml italic + entity', ttml.length > 2 && ttml[2].text === '<i>Italic</i> text & more', JSON.stringify(ttml[2]));
+  check('ttml frames time', ttml.length > 3 && Math.abs(ttml[3].start - (3600 + 12 / 30)) < 1e-6, JSON.stringify(ttml[3]));
+
+  const mp4ttml = P.buildCues('ttml', byFmt('ttml').filter((c) => c.segmented).map((c) => c.text));
+  check('mp4 ttml cues', mp4ttml.length === 2 && mp4ttml[0].text === 'Aus dem MP4', JSON.stringify(mp4ttml));
+
+  const srt = P.buildCues('srt', [byFmt('srt')[0].text]);
+  check('srt parse', srt.length === 2 && srt[1].text === '<i>Line two</i>\ncontinued', JSON.stringify(srt));
+
+  const ass = P.buildCues('ass', [byFmt('ass')[0].text]);
+  check('ass parse', ass.length === 2 && ass[0].text === 'Top line, with comma' && ass[1].text === 'First\nSecond', JSON.stringify(ass));
+
+  const j3 = P.buildCues('json3', [byFmt('json3')[0].text]);
+  check('json3 parse', j3.length === 2 && j3[0].text === 'Hello world' && j3[1].text === 'Second & last' && Math.abs(j3[0].end - 3.5) < 1e-6, JSON.stringify(j3));
+
+  const srtOut = P.toSrt(vtt);
+  check('srt writer', srtOut.startsWith('1\n00:00:01,000 --> 00:00:03,500\nHello & <i>welcome</i>\n\n2\n'), JSON.stringify(srtOut.slice(0, 80)));
+  const vttOut = P.toVtt(vtt);
+  check('vtt writer escapes', vttOut.includes('Hello &amp; <i>welcome</i>'), JSON.stringify(vttOut.slice(0, 120)));
+  const srv = P.buildCues('srv3', ['<timedtext format="3"><body><p t="1000" d="2000">Hi <s>there</s></p><p t="5000" d="1000" a="1">x</p></body></timedtext>']);
+  check('srv3 parse', srv.length === 1 && srv[0].text === 'Hi there' && srv[0].end === 3, JSON.stringify(srv));
+
+  const failed = results.filter((r) => !r.ok).length;
+  const summary = document.createElement('div');
+  summary.id = 'summary';
+  summary.textContent = `DONE: ${results.length - failed}/${results.length} passed`;
+  out.appendChild(summary);
+})();
+</script>
+</body>
+</html>

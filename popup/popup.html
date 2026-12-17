@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>SubSnag</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="logo"></span>
+      <span>SubSnag</span>
+    </div>
+    <div class="actions">
+      <button id="refresh" title="Refresh">&#x21bb;</button>
+      <button id="diag" title="Collect what the extension saw on this page (no subtitle text, no tokens) so it can be pasted into a bug report">Diagnostics</button>
+      <button id="clear" title="Forget everything captured on this tab">Clear</button>
+    </div>
+  </header>
+  <main id="list"></main>
+  <section id="diagbox" hidden>
+    <div class="diaghead"><span>Diagnostics (copied to clipboard)</span><button id="diagclose">&#x2715;</button></div>
+    <textarea id="diagtext" readonly spellcheck="false"></textarea>
+  </section>
+  <footer id="status"></footer>
+  <script src="../src/parsers.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
